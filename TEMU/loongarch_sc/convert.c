@@ -14,8 +14,8 @@ int main(int argc, char* argv[])
 	int i,j,k,n;
 	unsigned char mem[32];
 
-	strcat(file_bin_name, argv[1]);  
-	strcat(file_data_name, argv[2]);
+	strcpy(file_bin_name, argv[1]);  
+	strcpy(file_data_name, argv[2]);
 
     	in = fopen(file_bin_name, "rb");
     	out = fopen("inst_rom.coe","w");

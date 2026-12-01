@@ -3,9 +3,14 @@
 
 typedef void (*op_fun)(uint32_t);
 static make_helper(_2byte_esc);
+static make_helper(_ldst);
 
 Operands ops_decoded;
 uint32_t instr;
+
+/* 分支/跳转指令改写过 cpu.pc 的标志（见 helper.h 的说明）。
+ * 每次取指清零；分支 helper 命中时置 true，cpu_exec() 就不再 +4。 */
+bool pc_updated = false;
 
 
 #define make_group(name, item0, item1, item2, item3, item4, item5, item6, item7, item8, item9, item10, item11, item12, item13, item14, item15, \
@@ -30,7 +35,7 @@ uint32_t instr;
         /* 0x28 */      item40, item41, item42, item43, \
         /* 0x2c */      item44, item45, item46, item47, \
         /* 0x30 */      item48, item49, item50, item51, \
-        /* 0x34 */      item52, item53, item54, item54, \
+        /* 0x34 */      item52, item53, item54, item55, \
         /* 0x38 */      item56, item57, item58, item59, \
         /* 0x3c */      item60, item61, item62, item63, \
 	/* 0x40 */      item64, item65, item66, item67, \
@@ -56,7 +61,7 @@ uint32_t instr;
 	}
 
 	
-/* 0x00 */
+/* 0x00 / opcode2 == 0x00 : 3R 家族，按 instr[21:15] 索引 */
 make_group(_group1_3R,
 	inv, inv, inv, inv,  /* 0x00  */ 
 	inv, inv, inv, inv,  /* 0x04  */
@@ -66,9 +71,9 @@ make_group(_group1_3R,
 	inv, inv, inv, inv,  /* 0x14  */
 	inv, inv, inv, inv,  /* 0x18  */
 	inv, inv, inv, inv,  /* 0x1c  */
-	inv, inv, inv, inv,  /* 0x20  */
+	add_w, inv, inv, inv,  /* 0x20  add.w  */
         inv, inv, inv, inv,  /* 0x24  */
-        inv, inv, or, inv,   /* 0x28  */
+        inv, inv, or, xor,   /* 0x28  or(x2a), xor(x2b) */
         inv, inv, inv, inv,  /* 0x2c  */
         inv, inv, inv, inv,  /* 0x30  */
         inv, inv, inv, inv,  /* 0x34  */
@@ -92,18 +97,17 @@ make_group(_group1_3R,
         inv, inv, inv, inv)  /* 0x7c  */
 	
 
-/* TODO: Add more instructions!!! */
-
+/* 主操作码表：索引 = instr[31:26] */
 op_fun opcode_table [64] = {
 /* 0x00 */	_2byte_esc, inv, inv, inv,
-/* 0x04 */	inv, lu12i_w, inv, inv,
-/* 0x08 */	inv, inv, inv, inv,
+/* 0x04 */	inv, lu12i_w, inv, pcaddu12i,      /* 0x05 lu12i.w  0x07 pcaddu12i */
+/* 0x08 */	inv, inv, _ldst, inv,              /* 0x0a 访存家族 */
 /* 0x0c */	inv, inv, inv, inv,
 /* 0x10 */	inv, inv, inv, inv,
-/* 0x14 */	inv, inv, inv, inv,
+/* 0x14 */	inv, inv, beq, bne,                /* 0x16 beq  0x17 bne */
 /* 0x18 */	inv, inv, inv, inv,
 /* 0x1c */	inv, inv, inv, inv,
-/* 0x20 */	temu_trap, inv, inv, inv,
+/* 0x20 */	temu_trap, inv, inv, inv,          /* 0x20 = 0x80000000, HIT GOOD TRAP */
 /* 0x24 */	inv, inv, inv, inv,
 /* 0x28 */	inv, inv, inv, inv,
 /* 0x2c */	inv, inv, inv, inv,
@@ -113,16 +117,26 @@ op_fun opcode_table [64] = {
 /* 0x3c */	inv, inv, inv, inv
 };
 
+/* 主操作码 0x00 的扩展页：索引 = instr[25:22] */
 op_fun _2byte_opcode_table [16] = {
 /* 0x00 */	_group1_3R, inv, inv, inv, 
 /* 0x04 */	inv, inv, inv, inv, 
-/* 0x08 */	inv, inv, inv, inv, 
-/* 0x0c */	inv, inv, ori, inv
+/* 0x08 */	inv, inv, addi_w, inv,             /* 0x0a addi.w */
+/* 0x0c */	inv, andi, ori, inv                /* 0x0d andi   0x0e ori */
+};
+
+/* 访存子表（主操作码 0x0a）：索引 = instr[25:22]
+ * 0x00 ld.b  0x02 ld.w  0x04 st.b  0x06 st.w  （奇数是 h/d 版本，不在本次范围） */
+static op_fun ldst_table[16] = {
+	ld_b, inv, ld_w, inv,
+	st_b, inv, st_w, inv,
+	inv, inv, inv, inv, inv, inv, inv, inv
 };
 
 
 make_helper(exec) {
 	instr = instr_fetch(pc, 4);
+	pc_updated = false;                                 /* 每条指令开头清零 */
 	ops_decoded.opcode1 = instr >> 26;
 	opcode_table[ ops_decoded.opcode1 ](pc);
 }
@@ -130,4 +144,9 @@ make_helper(exec) {
 static make_helper(_2byte_esc) {
 	ops_decoded.opcode2 = ((instr << 6) & 0xF0000000) >> 28;
 	_2byte_opcode_table[ops_decoded.opcode2](pc); 
+}
+
+static make_helper(_ldst) {
+	ops_decoded.opcode2 = ((instr << 6) & 0xF0000000) >> 28;
+	ldst_table[ops_decoded.opcode2](pc);
 }

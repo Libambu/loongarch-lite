@@ -53,7 +53,12 @@ static void load_entry() {
 	fseek(fp, 0, SEEK_END);
 	file_size = ftell(fp);
 	fseek(fp, 0, SEEK_SET);
-	ret = fread((void *)(hw_mem + ((ENTRY_START + 0x10000) & 0x7FFFFFFF)), file_size, 1, fp); // load .data segment to memory address 0x00010000
+	/* 测试程序没有 .data 段时 data.bin 是 0 字节，
+	 * fread(ptr, 0, 1, fp) 会返回 0，原来的 assert 必挂。 */
+	if(file_size > 0) {
+		ret = fread((void *)(hw_mem + ((ENTRY_START + 0x10000) & 0x7FFFFFFF)), file_size, 1, fp); // load .data segment to memory address 0x00010000
+		assert(ret == 1);
+	}
 
 	fclose(fp);
 }

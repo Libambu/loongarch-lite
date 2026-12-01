@@ -29,4 +29,30 @@ extern Operands ops_decoded;
 #endif
 
 
+/* ==================================================================
+ * 实验三（LoongArch32-Lite）· 甲 · 地基部分
+ * ================================================================== */
+
+/* 分支/跳转指令是否已经改写过 cpu.pc。
+ * cpu_exec() 的循环体读这个标志：为 true 时不再无条件 `cpu.pc += 4`，
+ * 否则分支 helper 算好的目标地址会被多加 4，永远跳错。
+ * 定义在 src/cpu/exec.c，每次取指时清零。 */
+extern bool pc_updated;
+
+/* 立即数符号扩展。
+ * 用法：sext_bits(instr >> 10, 12) 取出 instr[21:10] 并按 12 位符号扩展。
+ * 原理：先左移把目标字段的最高位顶到 bit31，再算术右移回来，符号位自然补满。
+ *   si12  = sext_bits(instr >> 10, 12)   // 2RI12 / 访存的偏移
+ *   offs16= sext_bits(instr >> 10, 16)   // 2RI16 分支的偏移（单位 4 字节）
+ *   si20  = sext_bits(instr >>  5, 20)   // 1RI20 的立即数
+ * 只取 shift 之后值的低 n 位，所以 x 高位有没有垃圾都不影响。 */
+#define sext_bits(x, n) (((int32_t)((uint32_t)(x) << (32 - (n)))) >> (32 - (n)))
+
+/* 写通用寄存器：$r0 恒为 0，对它的写入直接丢弃。 */
+#define write_gpr(index, value) \
+	do { \
+		uint32_t __dst = (index); \
+		if (__dst != 0) { reg_w(__dst) = (uint32_t)(value); } \
+	} while (0)
+
 #endif

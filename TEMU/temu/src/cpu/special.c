@@ -24,6 +24,9 @@ make_helper(inv) {
 /* stop temu */
 make_helper(temu_trap) {
 
+	/* 不写 assembly 的话，cpu_exec() 会把上一条指令的反汇编再打印一遍 */
+	sprintf(assembly, "trap");
+
 	printf("\33[1;31mtemu: HIT GOOD TRAP\33[0m at $pc = 0x%08x\n\n", cpu.pc);
 
 	temu_state = END;
