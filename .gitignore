@@ -1,0 +1,21 @@
+# ---- 构建产物 ----
+build/
+*.o
+
+# ---- 交叉编译 / 工具生成 ----
+# inst.bin、data.bin 由 loongarch_sc 的 make 生成并 mv 到 TEMU/ 根目录
+*.bin
+*.coe
+convert
+convert.exe
+
+# ---- 运行时输出 ----
+log.txt
+golden_trace.txt
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
