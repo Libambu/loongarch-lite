@@ -2,14 +2,20 @@
 # =============================================================================
 # 实验三 · 甲（D1-D5）自测脚本：14 条必做指令
 #
-#   用法（在 TEMU/ 目录下，或者任意目录都行）：
+#   用法（任意目录都行）：
 #       bash tools/a_check_d1_d5.sh
 #
-#   它做三件事：
-#     1. 清掉旧的 build/ 重新编译 TEMU（框架的 Makefile 不跟踪源文件依赖，
-#        改了 .c 必须 clean-temu，否则编的还是旧程序）
-#     2. 用交叉工具链逐个汇编 loongarch_sc/src/test_*.S，并跑 si + info r
-#     3. 把 info r 里每个寄存器的值和"手算的期望值"逐条比对
+#   为什么不用 si / info r：
+#       那两个命令属于分工里丙的任务（temu/src/monitor/ui.c），
+#       在丙完成前敲进去只会得到 "Unknown command"。
+#       本脚本用一个独立的驱动 tools/a_sim_main.c 直接调 cpu_exec()，
+#       加载真实的 inst.bin / data.bin，跑完把寄存器打成固定格式再比对。
+#       —— 因此它在丙的代码合进来之前、之后都能用。
+#
+#   三步：
+#     1. make clean-temu && make      确认 TEMU 本体编得过
+#     2. 编出 build/a_tests/a_sim     独立驱动（不含 ui.c）
+#     3. 逐个汇编 test_*.S -> 跑 -> 比对寄存器
 #
 #   退出码 0 = 全过。
 # =============================================================================
@@ -19,38 +25,60 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 OUT="build/a_tests"
+SIM="$OUT/a_sim"
 TESTS="test_addi test_add test_lu12i test_pcaddu12i test_or test_ori test_andi test_xor test_beq test_bne test_ldw test_stw test_stb test_ldb"
 
-echo "== [1/3] 编译 TEMU =="
+INCS="-Itemu/include -Itemu/include/cpu -Itemu/include/memory -Itemu/include/monitor"
+CPU_SRCS="temu/src/cpu/exec.c temu/src/cpu/3r-type.c temu/src/cpu/i12-type.c temu/src/cpu/i20-type.c temu/src/cpu/branch.c temu/src/cpu/special.c temu/src/cpu/reg.c"
+MEM_SRCS="temu/src/memory/memory.c temu/src/memory/dram.c"
+
+echo "== [1/4] 编译 TEMU 本体 =="
 make -s clean-temu >/dev/null 2>&1
-mkdir -p "$OUT"
 if ! make -s; then
     echo "  编译失败：先修上面报的错（-Wall -Werror，警告也算错）"
     exit 1
 fi
 echo "  ok  build/temu"
 
+mkdir -p "$OUT"
+
 echo
-echo "== [2/3] 汇编并运行 14 个测试程序 =="
+echo "== [2/4] 编译指令自测驱动 =="
+if ! gcc $INCS -std=gnu11 -Wall -Werror -O2 \
+        -o "$SIM" tools/a_sim_main.c $CPU_SRCS $MEM_SRCS temu/src/monitor/cpu-exec.c; then
+    echo "  编译失败：驱动或 CPU 源码有问题"
+    exit 1
+fi
+echo "  ok  $SIM"
+
+echo
+echo "== [3/4] 汇编并运行 14 个测试程序 =="
 run_bad=0
 for t in $TESTS; do
+    # 删掉上一轮的 bin，确保跑的是本轮编出来的程序，而不是残留
+    rm -f inst.bin data.bin
+
     if ! make -s -C loongarch_sc USER_PROGRAM="$t" > "$OUT/$t.build.log" 2>&1; then
-        printf '  [BUILD-FAIL] %-14s 见 %s\n' "$t" "$OUT/$t.build.log"
+        printf '  [BUILD-FAIL] %-14s\n' "$t"
+        sed 's/^/      /' "$OUT/$t.build.log" | tail -n 15
         run_bad=$((run_bad + 1))
         continue
     fi
-    # 用管道喂命令：跑最多 16 条指令 -> 打印寄存器 -> 退出
-    printf 'si 16\ninfo r\nq\n' | ./build/temu "$t" > "$OUT/$t.log" 2>&1
-    if grep -q 'HIT GOOD TRAP' "$OUT/$t.log"; then
+
+    "./$SIM" > "$OUT/$t.log" 2>&1
+
+    if grep -q '^TRAP' "$OUT/$t.log"; then
         printf '  [trap ok]    %-14s\n' "$t"
     else
-        printf '  [NO-TRAP]    %-14s 见 %s\n' "$t" "$OUT/$t.log"
+        printf '  [NO-TRAP]    %-14s\n' "$t"
+        # 关键：直接把现场打出来，不用再去翻文件猜
+        sed 's/^/      /' "$OUT/$t.log" | head -n 12
         run_bad=$((run_bad + 1))
     fi
 done
 
 echo
-echo "== [3/3] 核对寄存器 =="
+echo "== [4/4] 核对寄存器 =="
 pass=0
 bad=0
 while read -r t r e; do
@@ -61,15 +89,13 @@ while read -r t r e; do
         printf '  [FAIL] %-14s %-5s 没有日志\n' "$t" "$r"
         continue
     fi
-    # readline 会先打 "(temu) " 提示符，输出可能和提示符挤在同一行，
-    # 所以不能假设寄存器名就是第 1 个字段：扫一遍字段，找到名字再取下一个。
-    got=$(awk -v n="$r" '{ for (i = 1; i < NF; i++) if ($i == n) { print $(i + 1); exit } }' "$log" | tr 'A-Z' 'a-z')
+    got=$(awk -F= -v n="$r" '$1 == n { print $2; exit }' "$log" | tr 'A-Z' 'a-z')
     if [ "$got" = "0x$e" ]; then
         pass=$((pass + 1))
         printf '  [ok]   %-14s %-5s = 0x%s\n' "$t" "$r" "$e"
     else
         bad=$((bad + 1))
-        printf '  [FAIL] %-14s %-5s 期望 0x%s 实际 %s\n' "$t" "$r" "$e" "${got:-<info r 里没找到>}"
+        printf '  [FAIL] %-14s %-5s 期望 0x%s 实际 %s\n' "$t" "$r" "$e" "${got:-<没找到>}"
     fi
 done <<'CHECKS'
 test_addi      $a0 00000001
@@ -112,7 +138,8 @@ CHECKS
 echo
 echo "== 汇总 =="
 printf '  寄存器检查: %d 通过, %d 失败\n' "$pass" "$bad"
-printf '  程序运行  : %d 个测试, %d 个有问题（没跑通/没汇编过）\n' 14 "$run_bad"
+printf '  程序运行  : %d 个测试, %d 个有问题（没跑通/没汇编过）\n' \
+       "$(echo "$TESTS" | wc -w)" "$run_bad"
 if [ "$bad" -eq 0 ] && [ "$run_bad" -eq 0 ]; then
     echo "  ==> 全部 PASS"
     exit 0
