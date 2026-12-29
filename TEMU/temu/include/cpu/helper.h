@@ -49,10 +49,24 @@ extern bool pc_updated;
 #define sext_bits(x, n) (((int32_t)((uint32_t)(x) << (32 - (n)))) >> (32 - (n)))
 
 /* 写通用寄存器：$r0 恒为 0，对它的写入直接丢弃。 */
+/* 丙：Golden Trace 用的“本步写寄存器”记录变量。
+ * 定义在 cpu-exec.c，cpu_exec 每步执行前清零。 */
+/* 丙：Golden Trace 本步写回信息，定义在 cpu-exec.c */
+extern bool trace_reg_write;
+extern uint8_t trace_rd;
+extern uint32_t trace_val;
+
+/* 写通用寄存器：$r0 恒为 0，对它的写入直接丢弃。
+ * 同时记录本步是否写 GPR、写哪个、写什么值，供 Golden Trace 使用。 */
 #define write_gpr(index, value) \
 	do { \
 		uint32_t __dst = (index); \
-		if (__dst != 0) { reg_w(__dst) = (uint32_t)(value); } \
+		if (__dst != 0) { \
+			uint32_t __val = (uint32_t)(value); \
+			reg_w(__dst) = __val; \
+			trace_reg_write = true; \
+			trace_rd = (uint8_t)__dst; \
+			trace_val = __val; \
+		} \
 	} while (0)
-
 #endif
